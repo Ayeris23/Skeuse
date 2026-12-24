@@ -29,6 +29,9 @@
 #include <mach-o/dyld.h>
 #include <CoreFoundation/CoreFoundation.h>
 
+#ifdef SKEUSE_SE_MAPS_TRIAL
+#include "se_maps_trial.h"
+#endif
 #define OFF_PATH "/private/var/tmp/skeuse_no_maps"
 
 typedef void *id;
@@ -552,6 +555,9 @@ static void skeuse_maps_init(void) {
     int (*open_)(const char *, int, ...) = (int (*)(const char *, int, ...))dlsym(RTLD_DEFAULT, "open");
     if (!open_) return;
     extern int skeuse_enh_disabled(const char *key, const char *tmp_off);
+#ifdef SKEUSE_SE_MAPS_TRIAL
+    if (se_maps_trial_enabled(me)) return;
+#endif
     if (skeuse_enh_disabled("maps", OFF_PATH)) return;
 
     static const struct { void **p; const char *n; } sym[] = {

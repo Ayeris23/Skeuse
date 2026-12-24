@@ -37,6 +37,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 
+#ifndef SKEUSE_SE_MAPS_TRIAL
 __attribute__((weak)) int skeuse_enh_disabled(const char *k) { (void)k; return 0; }
 
 /* me.lululab.wk's 32-bit WebKit bmalloc assumes 4 KB pages; on the iOS 10 arm64
@@ -50,6 +51,8 @@ static void skeuse_wk_sysheap_init(void) {
         setenv("SYSTEM_HEAP_USE_DEFAULT_ZONE", "1", 0);
     }
 }
+
+#endif /* exclude iOS 7 preferences stub and WebKit heap initializer */
 
 __asm__(
     ".section __TEXT,__skeuse_tr7,regular,pure_instructions\n"
@@ -415,13 +418,30 @@ static void hook_thumb(uint32_t a, void *repl, void **old) {
 }
 
 void skeuse_ms_hook7(void *target, void *repl, void **old) {
+#ifdef SKEUSE_SE_MAPS_TRIAL
+    const char *proc = getprogname();
+    if (proc && !strcmp(proc, "SpringBoard")) {
+        char line[64];
+        snprintf(line, sizeof line, "target %p", target);
+        hook_log(line);
+    }
+#endif
     if (old) *old = NULL;
-    if (!target || !repl) return;
+    if (!target || !repl) {
+#ifdef SKEUSE_SE_MAPS_TRIAL
+        hook_log("skipped null target or replacement");
+#endif
+        return;
+    }
     pthread_mutex_lock(&g_hook_lock);
     uint32_t a = (uint32_t)(unsigned long)target;
     if (a & 1u) hook_thumb(a, repl, old);
     else hook_arm(a, repl, old);
     pthread_mutex_unlock(&g_hook_lock);
+#ifdef SKEUSE_SE_MAPS_TRIAL
+    if (old) hook_log(*old ? "original pointer returned" : "no original pointer returned");
+    else hook_log("caller did not request original pointer");
+#endif
 }
 
 void skeuse_ms_patch_msh7(void) {

@@ -212,7 +212,41 @@ static void ms_patch_msh(void) {
     snprintf(t, sizeof t, "MSHookFunction@%p (%s) redirected", (void *)m, (m & 1) ? "thumb" : "arm");
     np_trace("ms-patch ", t);
 }
-#ifdef SKEUSE_EXT_MSHOOK
+#if defined(SKEUSE_SE_MAPS_TRIAL)
+#include "se_maps_trial.h"
+#include "se_sb_guard.h"
+void skeuse_ms_patch_msh7(void);
+void skeuse_ms_patch_msh(void) {
+    static int done;
+    if (done) return;
+    done = 1;
+    const char *p = getprogname();
+    if (p && !strcmp(p, "SpringBoard")) {
+        const char *reason = se_sb_block_reason();
+        char detail[120];
+        snprintf(detail, sizeof detail, "pid=%d selected %s reason=%s", (int)getpid(),
+                 reason ? "baseline" : "alternate", reason ? reason : "persistent-v2");
+        np_trace("sb-trial ", detail);
+        if (!reason) skeuse_ms_patch_msh7();
+        else ms_patch_msh();
+        return;
+    }
+    if (se_web_enabled(p)) {
+        np_trace("web-trial ", "selected alternate backend");
+        skeuse_ms_patch_msh7();
+        return;
+    }
+    if (se_maps_process(p)) {
+        if (se_maps_trial_enabled(p)) {
+            np_trace("maps-trial ", "selected alternate backend");
+            skeuse_ms_patch_msh7();
+            return;
+        }
+        np_trace("maps-trial ", "selected baseline");
+    }
+    ms_patch_msh();
+}
+#elif defined(SKEUSE_EXT_MSHOOK)
 void skeuse_ms_patch_msh7(void);
 void skeuse_ms_patch_msh(void) { skeuse_ms_patch_msh7(); }
 #else

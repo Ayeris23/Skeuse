@@ -35,6 +35,23 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <mach-o/dyld.h>
+#ifdef SKEUSE_SE_MAPS_TRIAL
+#include "se_maps_trial.h"
+#include "se_wk26.h"
+static void trial_log(const char *phase, const char *name) {
+    const char *prog = getprogname();
+    int sb = prog && !strcmp(prog, "SpringBoard");
+    if (!sb && !se_maps_process(prog) && !se_web_enabled(prog)) return;
+    char buf[420];
+    int n = snprintf(buf, sizeof buf, "%s %s pid=%d %s %.255s\n",
+                     prog, sb ? "sb-trial" : se_maps_process(prog) ? "maps-trial" : "web-trial", (int)getpid(), phase, name);
+    if (n <= 0 || (size_t)n >= sizeof buf) return;
+    int fd = open("/private/var/tmp/skeuse_np.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (fd >= 0) { write(fd, buf, (size_t)n); close(fd); }
+}
+#else
+#define trial_log(phase, name) ((void)0)
+#endif
 
 typedef const void *CFTypeRef;
 #define TDIR "/Library/MobileSubstrate/DynamicLibraries"
@@ -43,7 +60,9 @@ void skeuse_ms_patch_msh(void);   /* skeuse_veteris.c */
 static void tlog(const char *fmt, const char *a, const char *b) {
     char t[400]; int n = snprintf(t, sizeof t, "%s[%d] ", getprogname() ? getprogname() : "?", (int)getpid());
     n += snprintf(t + n, sizeof t - n, fmt, a ? a : "", b ? b : "");
-    if (n < (int)sizeof t - 1) t[n++] = '\n';
+    if (n < 0) return;
+    if (n >= (int)sizeof t) n = (int)sizeof t - 1;
+    t[n++] = '\n';
     int fd = open("/private/var/tmp/skeuse_tweaks.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
     if (fd >= 0) { write(fd, t, n); close(fd); }
 }
@@ -139,6 +158,27 @@ static void *clear_marker(void *a) { (void)a; sleep(20); unlink(g_marker); retur
  * (MobileSubstrate.dylib, not run here) has not set up MSSafeMode, and its Exit button runs `killall backboardd`, so it
  * loops; the crash-loop guard below replaces it. More names (one per line): /private/var/tmp/skeuse_tweaks_skip. */
 static int skipped(const char *name) {
+#ifdef SKEUSE_SE_MAPS_TRIAL
+    /* These were development probes; the integrated modules replace them.
+       Never allow both sets of bindings in the same Safari process. */
+    if (m_exec("MobileSafari")) {
+        static const char *const old_probes[] = {
+            "AAWK26JITProbe", "ABWK26StackProbe", "ACWK26PageProbe",
+            "ADWK26VMProbe", "AEWK26ReclaimProbe", "AFWK26JSCPageProbe",
+            "AGWK26VMFix", "AHWK26NavProbe", "AIWK26NavProbe2",
+            "AJWK26PolicyProbe", "AKWK26HandoffFix"
+        };
+        for (unsigned i=0;i<sizeof(old_probes)/sizeof(*old_probes);i++)
+            if (!strcmp(name,old_probes[i])) return 1;
+    }
+    if (!strcmp(name,"WK26")) {
+        const char *proc=getprogname();
+        if (proc && !strcmp(proc,"MobileSafari") && !se_web_enabled(proc)) {
+            tlog("Safari fallback excludes WK26%s", "", "");
+            return 1;
+        }
+    }
+#endif
     if (!strcmp(name, "MobileSafety")) return 1;
     int fd = open("/private/var/tmp/skeuse_tweaks_skip", O_RDONLY); if (fd < 0) return 0;
     char b[1024]; long n = read(fd, b, sizeof b - 1); close(fd); if (n <= 0) return 0;
@@ -195,12 +235,57 @@ static void skeuse_tweaks_init(void) {
     atexit(rm_marker);   /* clean exits (user quits the app) never count as strikes */
     pthread_t th; if (!pthread_create(&th, NULL, clear_marker, NULL)) pthread_detach(th);
 
+#ifdef SKEUSE_SE_MAPS_TRIAL
+    if (se_web_enabled(prog)) {
+        int a = setenv("Malloc", "1", 0);
+        int b = setenv("SYSTEM_HEAP_USE_DEFAULT_ZONE", "1", 0);
+        long (*sc)(int) = (long (*)(int))dlsym(RTLD_DEFAULT,"sysconf");
+        char detail[96];
+        snprintf(detail,sizeof detail,"sysconf_pagesize=%ld heap_env=%s",
+                 sc ? sc(_SC_PAGESIZE) : -1L, (a || b) ? "error" : "requested");
+        trial_log("phase2",detail);
+    }
+#endif
     void *ms = dlopen("/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate", RTLD_NOW | RTLD_GLOBAL);
     if (ms) skeuse_ms_patch_msh(); else tlog("CydiaSubstrate: %s", dlerror(), "");
+#ifdef SKEUSE_SE_MAPS_TRIAL
+    int integrated_wk26 = 0, wk26_prepared = 0;
+    if (!strcmp(prog,"MobileSafari") && se_web_enabled(prog)) {
+        for (int i=0;i<nw;i++) if (!strcmp(want[i],"WK26")) integrated_wk26=1;
+        /* Register before the first tweak constructor can map WK26's JSC. */
+        if (integrated_wk26) wk26_prepared=se_wk26_vm_start();
+    }
+#endif
     for (int i = 0; i < nw; i++) {
+#ifdef SKEUSE_SE_MAPS_TRIAL
+        if (integrated_wk26 && !wk26_prepared && !strcmp(want[i],"WK26")) {
+            tlog("WK26 skipped: VM preflight failed%s", "", "");
+            continue;
+        }
+#endif
         char lp[512]; snprintf(lp, sizeof lp, TDIR "/%s.dylib", want[i]);
         void *h = dlopen(lp, RTLD_NOW | RTLD_GLOBAL);
         tlog(h ? "loaded %s" : "FAILED %s", want[i], "");
         if (!h) tlog("  %s", dlerror(), "");
+#ifdef SKEUSE_SE_MAPS_TRIAL
+        if (h && !strcmp(want[i],"WK26") && se_web_enabled(prog)) {
+            const char *(*image)(void *) = (const char *(*)(void *))dlsym(RTLD_DEFAULT,"class_getImageName");
+            void *wv = F.objc_getClass("WebView");
+            const char *path = (wv && image) ? image(wv) : NULL;
+            trial_log("WebView-owner",path ? path : "unknown");
+            if (integrated_wk26 && path && strstr(path,"/var/wkd/WebKitLegacy.framework/WebKitLegacy") &&
+                se_wk26_vm_ready()) se_wk26_handoff_start();
+            else if (integrated_wk26) tlog("WK26 loaded: integrated readiness unconfirmed%s", "", "");
+            unsigned count = 0;
+            for (unsigned j=0, n=_dyld_image_count(); j<n; j++) {
+                const char *fn = _dyld_get_image_name(j);
+                if (fn && strstr(fn,"/var/wkd/") && strstr(fn,".framework/")) {
+                    trial_log("mapped",fn);
+                    count++;
+                }
+            }
+            if (!count) trial_log("mapped","no /var/wkd/ frameworks observed");
+        }
+#endif
     }
 }

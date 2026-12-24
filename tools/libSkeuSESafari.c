@@ -39,6 +39,9 @@
 
 #include "skeuse_web_ipc.h"
 
+#ifdef SKEUSE_SE_MAPS_TRIAL
+#include "se_maps_trial.h"
+#endif
 #define OFF_PATH "/private/var/tmp/skeuse_no_safari"
 
 typedef void *id;
@@ -210,6 +213,25 @@ static struct safari_tab_slot *slot_for_id(uint32_t tab_id) {
 
 static void *ipc_reader_thread(void *arg);
 
+/* Called with g_lock held. All tab IDs and outstanding creates belong
+ * to one connection. Preserve the document URL and host view for retry. */
+static unsigned g_session;
+static void ipc_disconnect_locked(int fd, unsigned session) {
+    if (fd < 0 || fd != g_sock_fd || session != g_session) return;
+    close(fd);
+    g_sock_fd = -1;
+    ++g_session;
+    for (uint32_t i=0; i<SKEUSE_WEB_MAX_TABS; ++i) {
+        struct safari_tab_slot *s=&g_slots[i];
+        s->tab_id=0;
+        s->awaiting_create=0;
+        s->loading=0;
+        s->progress=0;
+        s->can_back=s->can_fwd=0;
+    }
+    safari_trace("safari-disconnected ", "reset");
+}
+
 static int ipc_connect_locked(void) {
     if (g_sock_fd >= 0) return 0;
 
@@ -238,6 +260,9 @@ static int ipc_connect_locked(void) {
         if (pthread_create(&th, NULL, ipc_reader_thread, NULL) == 0) {
             pthread_detach(th);
             g_reader_started = 1;
+        } else {
+            ipc_disconnect_locked(fd, g_session);
+            return -1;
         }
     }
     safari_trace("safari-connect ", "ok");
@@ -257,8 +282,7 @@ static int ipc_send_locked(uint32_t type, uint32_t tab_id,
 
     if (skeuse_web_write_full(g_sock_fd, &hdr, sizeof(hdr)) < 0 ||
         (payload_len > 0 && skeuse_web_write_full(g_sock_fd, payload, payload_len) < 0)) {
-        close(g_sock_fd);
-        g_sock_fd = -1;
+        ipc_disconnect_locked(g_sock_fd, g_session);
         return -1;
     }
     return 0;
@@ -448,6 +472,7 @@ static void *ipc_reader_thread(void *arg) {
     for (;;) {
         pthread_mutex_lock(&g_lock);
         int fd = g_sock_fd;
+        unsigned session = g_session;
         pthread_mutex_unlock(&g_lock);
         if (fd < 0) {
             usleep(250000);
@@ -457,7 +482,7 @@ static void *ipc_reader_thread(void *arg) {
         struct skeuse_web_hdr hdr;
         if (skeuse_web_read_full(fd, &hdr, sizeof(hdr)) < 0) {
             pthread_mutex_lock(&g_lock);
-            if (g_sock_fd == fd) { close(g_sock_fd); g_sock_fd = -1; for (uint32_t i_ = 0; i_ < SKEUSE_WEB_MAX_TABS; i_++) g_slots[i_].tab_id = 0; } /* r21: stale ids after webd restart */
+            ipc_disconnect_locked(fd, session);
             pthread_mutex_unlock(&g_lock);
             continue;
         }
@@ -466,14 +491,14 @@ static void *ipc_reader_thread(void *arg) {
             hdr.version != SKEUSE_WEB_PROTO_VER ||
             hdr.payload_len > SKEUSE_WEB_MAX_PAYLOAD) {
             pthread_mutex_lock(&g_lock);
-            if (g_sock_fd == fd) { close(g_sock_fd); g_sock_fd = -1; for (uint32_t i_ = 0; i_ < SKEUSE_WEB_MAX_TABS; i_++) g_slots[i_].tab_id = 0; } /* r21: stale ids after webd restart */
+            ipc_disconnect_locked(fd, session);
             pthread_mutex_unlock(&g_lock);
             continue;
         }
 
         if (hdr.payload_len > 0 && skeuse_web_read_full(fd, buf, hdr.payload_len) < 0) {
             pthread_mutex_lock(&g_lock);
-            if (g_sock_fd == fd) { close(g_sock_fd); g_sock_fd = -1; for (uint32_t i_ = 0; i_ < SKEUSE_WEB_MAX_TABS; i_++) g_slots[i_].tab_id = 0; } /* r21: stale ids after webd restart */
+            ipc_disconnect_locked(fd, session);
             pthread_mutex_unlock(&g_lock);
             continue;
         }
@@ -488,12 +513,13 @@ static void *ipc_reader_thread(void *arg) {
                 u32_to_str(rsp.tab_id, idb);
                 safari_trace("safari-tab-created id=", idb);
                 pthread_mutex_lock(&g_lock);
+                if (session != g_session) { pthread_mutex_unlock(&g_lock); continue; }
                 for (uint32_t i = 0; i < SKEUSE_WEB_MAX_TABS; i++) {
                     if (g_slots[i].in_use && g_slots[i].tab_id == 0 && g_slots[i].awaiting_create) {
                         g_slots[i].tab_id = rsp.tab_id;
                         g_slots[i].awaiting_create = 0;
                         if (g_slots[i].pending_url[0] != '\0') {
-                            safari_trace("safari-send-pending ", g_slots[i].pending_url);
+                            safari_trace("safari-send-pending ", "");
                             ipc_send_locked(WEB_CMD_LOAD_URL, rsp.tab_id,
                                             g_slots[i].pending_url,
                                             (uint32_t)strlen(g_slots[i].pending_url));
@@ -978,7 +1004,10 @@ static void w_create_doc_view(id self, SEL _cmd) {
     req.scale_x100 = (uint32_t)(scale * 100.0f);
     safari_trace("safari-create-tab ", "");
     s->awaiting_create = 1;
-    ipc_send_locked(WEB_CMD_CREATE_TAB, 0, &req, sizeof(req));
+    if (ipc_send_locked(WEB_CMD_CREATE_TAB, 0, &req, sizeof(req)) < 0) {
+        s->awaiting_create = 0;
+        s->loading = 0;
+    }
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -1033,10 +1062,13 @@ static int safari_dispatch_load_url(id self, const char *ubuf) {
                 (uint32_t)(sc * 100.0f)
             };
             s->awaiting_create = 1;
-            ipc_send_locked(WEB_CMD_CREATE_TAB, 0, &creq, sizeof(creq));
+            if (ipc_send_locked(WEB_CMD_CREATE_TAB, 0, &creq, sizeof(creq)) < 0) {
+                pthread_mutex_unlock(&g_lock);
+                return 0;
+            }
         }
         pthread_mutex_unlock(&g_lock);
-        safari_trace("safari-load-pending ", ubuf);
+        safari_trace("safari-load-pending ", "");
         if (need_view) MSG0(void, self, "_createDocumentView");
         notify_delegate_load_start(self);
         return 1;
@@ -1049,12 +1081,12 @@ static int safari_dispatch_load_url(id self, const char *ubuf) {
         s->did_notify_finish = 0;
         s->progress = 0.15f;
         pthread_mutex_unlock(&g_lock);
-        safari_trace("safari-load-sent ", ubuf);
+        safari_trace("safari-load-sent ", "");
         notify_delegate_load_start(self);
         return 1;
     }
     pthread_mutex_unlock(&g_lock);
-    safari_trace("safari-load-miss ", ubuf);
+    safari_trace("safari-load-miss ", "");
     return 0;
 }
 
@@ -1478,7 +1510,17 @@ static void skeuse_safari_init(void) {
     if (!open_) return;
     R.open_fn = open_;
     extern int skeuse_enh_disabled(const char *key, const char *tmp_off);
-    if (skeuse_enh_disabled("safari", OFF_PATH)) return;
+#ifdef SKEUSE_SE_MAPS_TRIAL
+    if (se_web_enabled(me)) {
+        syslog(LOG_NOTICE, "SkeuSE Web trial: Safari bridge skipped");
+        return;
+    }
+#endif
+    safari_trace("fallback ", "trial-off");
+    if (skeuse_enh_disabled("safari", OFF_PATH)) {
+        safari_trace("fallback ", "bridge-disabled-by-settings");
+        return;
+    }
 
     static const struct { void **p; const char *n; } sym[] = {
         { (void **)&R.getClass,         "objc_getClass" },
