@@ -1,0 +1,13 @@
+out/
+__pycache__/
+.pytest_cache/
+checkpoints/
+recovery-backups/
+*.log
+*.MOV
+*.JPG
+*.webp
+*.zip
+*.mediacapture
+*.videoencoder
+dyld_shared_cache_*
