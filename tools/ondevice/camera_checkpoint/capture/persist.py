@@ -256,12 +256,17 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("command", choices=("enable", "status", "disable"))
     ap.add_argument("--experimental-hdr", action="store_true",
-        help="Explicitly persist the currently broken HDR output path")
+        help="Persist measured HDR (legacy compatibility option)")
+    ap.add_argument("--native-hdr", action="store_true",
+        help="Persist measured HDR only with the consolidated native HDR upgrade installed")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=2222)
     args = ap.parse_args()
-    if args.experimental_hdr and args.command != "enable":
-        ap.error("--experimental-hdr is only valid for enable")
+    if (args.experimental_hdr or args.native_hdr) and args.command != "enable":
+        ap.error("HDR options are only valid for enable")
+    if args.experimental_hdr and args.native_hdr:
+        ap.error("choose one HDR option")
+    hdr=args.experimental_hdr or args.native_hdr
     ssh = ["ssh", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa",
            "-p", str(args.port), "root@" + args.host]
     def run(body, payload=None, capture=False):
@@ -269,10 +274,12 @@ def main():
             stdout=subprocess.PIPE if capture else None).stdout
     if args.command == "enable":
         # Snapshot contains only the known firmware; no files copied to host.
-        fw = run(CHECK + mode_guard(args.experimental_hdr) + 'cat "$firmware"\n', capture=True)
+        native_check = """grep -a -F -q '[native-hdr-gains-v1]' "$target" || { echo 'Install native HDR first' >&2; exit 4; }
+""" if args.native_hdr else ""
+        fw = run(CHECK + mode_guard(hdr) + native_check + 'cat "$firmware"\n', capture=True)
         if len(fw) != rb.SIZE or hashlib.sha256(fw).hexdigest() != rb.SHA:
             raise ValueError("Unexpected Poseidon firmware; refusing")
-        s, payload = enable_script(args.experimental_hdr)
+        s, payload = enable_script(hdr)
         run(s, payload)
     else:
         run(STATUS if args.command == "status" else DISABLE)

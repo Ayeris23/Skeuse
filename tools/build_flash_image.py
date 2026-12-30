@@ -148,6 +148,12 @@ def add_tree(tf, src, arc_prefix, stock_prefix, owners, skip_prefixes=(), counts
                 mode = sm[0]
             if rel.startswith("System/Library/LaunchDaemons/") and fmt == stat.S_IFREG:
                 uid, gid, mode = 0, 0, 0o644
+            # Stock /Library ownership is root; this new rootfs directory must
+            # remain mobile-owned for the boot-persistent ARM64 video daemon.
+            if srel == "Library/SkeuSEVideo/run" and fmt == stat.S_IFDIR:
+                uid, gid, mode = 501, 501, 0o700
+            elif srel.startswith("Library/SkeuSEVideo/run/"):
+                uid, gid = 501, 501
             ti.uid, ti.gid, ti.uname, ti.gname = uid, gid, "", ""
             ti.mode = mode
             ti.mtime = int(st.st_mtime)

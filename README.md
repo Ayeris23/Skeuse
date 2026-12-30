@@ -50,7 +50,8 @@ Verified on a real iPhone SE (1st gen) unless marked otherwise.
 | GPU: A9 hardware acceleration (Metal / OpenGL ES 2.0) | working | working |
 | Maps (live tiles) | working (`CA_DISABLE_DETACHED=1`) | working |
 | Weather & Stocks | working (live data) | working (live data) |
-| Camera (Front & Rear photo/video + audio, flashlight) | working (on-device H.264 playback WIP) | working |
+| Camera (Front & Rear photo/video + audio, flashlight) | working | working |
+| H.264 / QuickTime playback | working on iPhone SE ([native decoder bridge](docs/h264_hardware.md)) | working (see iOS 7 notes) |
 | Modern HTTPS everywhere | working (`skeuse_tlsd` BearSSL arm64) | working (`skeuse_tlsd` / `STBridge` + modern roots) |
 | Modern web browsing in Safari | working for modern sites, WIP (`skeuse_webd2` / CyberKit 616.1.12) | working for modern sites, video playback WIP (`WK26` + 16K `bmalloc` shim) |
 | Jailbreak: Cydia, MobileSubstrate tweaks, OpenSSH, AppSync | working | working |
@@ -78,6 +79,8 @@ The full, dated lists live in [WORKING.md](WORKING.md) (what works), [TODO.md](T
 - Maps: live tile manifests and signed requests.
 
 **Modern web.** On iOS 6, `skeuse_webd2` / `skeuse_cyberkitd` run an `arm64` WebKit engine under `/usr/lib/dyld64` and publish frames via shared `IOSurface`s into stock MobileSafari (`libSkeuSESafari.c`). On iOS 7, modern WebKit runs with a 16K page-size / `madvise` / `munmap` compatibility shim (`skeuse_akoff.c`) and W^X-safe ARM/Thumb-2 hooking (`skeuse_mshook7.c`).
+
+**H.264 playback on iOS 6.** A native ARM64 VideoToolbox service (`skeuse_videod`) uses the A9 decoder and hands NV12 IOSurfaces to the ARMv7s `H264H2.videodecoder`. The plugin copies into the legacy VideoToolbox pool, preserving stock QuickTime/Photos/Safari playback. See [build, install and rollback](docs/h264_hardware.md).
 
 **Camera.** `H6ISP.mediacapture` drives the A9's real `AppleH6CamIn` ISP from user space; `AVCaptureSession.plist`, `p29`, and (on iOS 7) `skeuse_camfix.dylib` enable live Front & Rear photo and video capture with audio and torch.
 
@@ -115,6 +118,7 @@ tools/ondevice/build.sh
 tools/ondevice/build_tlsd.sh
 tools/ondevice/webkit10_build.sh
 tools/ondevice/build_r21.sh
+tools/build_h264hw_decoder.sh   # native H.264 playback (SE / iOS 6 only)
 
 # 2. prepare the iOS 6.1.4 root filesystem and build the full kernelcache (Camera + Cydia + Touch)
 tools/prepare_se_rootfs.sh

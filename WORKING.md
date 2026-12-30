@@ -142,3 +142,11 @@ Everything below was seen working on the phone.
 - ✅ Cydia, OpenSSH, Substrate loader, PreferenceLoader, Barrel (3D springboard), MobileSafety are in the image build (`tools/build_jb_bootstrap.py` plus `deploy/user_payload/`).
 - ✅ Live-edit helpers: `tools/pull_user_payload.sh` snapshots what you install on the phone into the repo.
 - ✅ **Camera works (user-confirmed Dec 8 ~04:00, kernel `p31_cam` + r24 `H6ISP.mediacapture` live on the phone and in the repo/image build).** `p32_cam` (selector-0 VideoToolbox transfer cave) was not needed for this result and has not been booted; keep it as an option if Photo/Medium/Low presets still fail in some app.
+
+
+## 2026-12-30 — iPhone SE iOS 6 native H.264 decode (v1.1)
+
+- ✅ On-device v1.1: native ARM64 VideoToolbox, hardware-required AVC, global IOSurface and ARMv7s compatibility plugin; legacy QuickTime playback reported normal, including 720p and 1080p.
+- ✅ Direct surface transfer preflight: 240/240 frames per run, all PTS validated, four sampled Y/UV checksum pairs match at both 720p and 1080p. Throughput 174.97 and 97.20 fps respectively; IOSurfaceClientCopyValue warnings reduced from 480 to zero.
+- ✅ Live check: 3,494 emitted frames through the optimized direct path, zero fallback/copy errors, including portrait clips. Fifteen requests had no emitted frame in a frequently flushed session; no reported decoder error. Two 804×720 sessions never submitted any compressed frames.
+- 🧪 Repository/persistent service layout: `tools/build_h264hw_decoder.sh`, rootfs staging and live migration are provided in [the H.264 integration notes](docs/h264_hardware.md). The underlying v1.1 algorithm is device-verified; renamed persistent service and clean-image/cold-boot behavior still require device validation. HEVC, VP9 and AV1 are not included.

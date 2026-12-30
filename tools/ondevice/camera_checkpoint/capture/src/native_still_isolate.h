@@ -9,7 +9,7 @@
 static OSStatus nb_deliver_isolated(H6Stream *st, H6BufferSlot *slot,
                                    const CMSampleTimingInfo *timing,
                                    CFMutableDictionaryRef meta,H6Session *session,
-                                   uint32_t fw_frame,uint32_t exposure_us,double iso) {
+                                   uint32_t fw_frame,uint32_t exposure_us,double iso,HdrGains gains) {
     NativeBracket *b=&st->native_bracket;
     CFMutableDictionaryRef attrs=NULL, props=NULL;
     CVPixelBufferRef pb=NULL;
@@ -23,7 +23,7 @@ static OSStatus nb_deliver_isolated(H6Stream *st, H6BufferSlot *slot,
     int cached_match=-1, fresh_match=-1;
     if(b->measured && (!session || !session->ring_active || !session->ring_hdr ||
        session->ring_fault || session->ring_last_fw!=fw_frame || !fw_frame ||
-       !exposure_us || !(iso>=1.0 && iso<=128000.0) || !meta)) {
+       !exposure_us || !(iso>=1.0 && iso<=128000.0) || !meta || !hdr_gains_valid(gains))) {
         stage="unverified-frame";rc=kFigBaseObjectError_InvalidParameter;goto done;
     }
     attrs=dict_create();
@@ -91,6 +91,10 @@ static OSStatus nb_deliver_isolated(H6Stream *st, H6BufferSlot *slot,
         if(!nb_role_write(meta,b->step)) {
             rc=kFigBaseObjectError_InvalidParameter;goto done;
         }
+        stage="gain-write";
+        if(!nb_gain_write(meta,gains)) {
+            rc=kFigBaseObjectError_InvalidParameter;goto done;
+        }
         stage="metadata-verify";
         if(!meta_attach_exposure_kind(session,sample,meta,fw_frame,exposure_us,false,iso)) {
             rc=kFigBaseObjectError_InvalidParameter;goto done;
@@ -99,6 +103,12 @@ static OSStatus nb_deliver_isolated(H6Stream *st, H6BufferSlot *slot,
         if(!nb_role_verify(sample,b->step)) {
             rc=kFigBaseObjectError_InvalidParameter;goto done;
         }
+        stage="gain-verify";
+        if(!nb_gain_verify(sample,gains)) {
+            rc=kFigBaseObjectError_InvalidParameter;goto done;
+        }
+        h6log("[native-hdr-gains-v1] session=%u seq=%u step=%u fw_frame=%u agc_q8=%u sensor_q8=%u isp_q8=%u verified=1\n",
+              session->id,b->serial,b->step,fw_frame,(unsigned)gains.agc,(unsigned)gains.sensor,(unsigned)gains.isp);
         h6log("[native-hdr-roles-v1] session=%u seq=%u step=%u pre=%u index=%u index_present=%u verified=1\n",
               session->id,b->serial,b->step,b->step==0,b->step,b->step!=0);
     } else if(meta&&p_kFigCaptureSampleBufferAttachmentKey_MetadataDictionary)

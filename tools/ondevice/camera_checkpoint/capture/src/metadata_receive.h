@@ -489,7 +489,7 @@ static void meta_done(void *refcon,kern_return_t result,void **args,uint32_t cou
         h6log("[metadata-receive-v2.6] still-pair session=%u frame=%u selected=%u\n",s->id,ae.frame,select);
     }
     frame_done_locked(peer,0,entry_ns,locked_ns,ae.frame,delivery_us,
-                      (iso_valid && (s->metadata_still_trial || s->metadata_sustain || (s->metadata_rolling && !s->metadata_gain)) && delivery_us)?iso.iso:0.0);
+                      (iso_valid && (s->metadata_still_trial || s->metadata_sustain || (s->metadata_rolling && !s->metadata_gain)) && delivery_us)?iso.iso:0.0,(HdrGains){0});
 }
 /* Exact checked Poseidon image: opcode 0x011d dispatch at file+0x15550.
  * Reads an index at +0xc and copies 8 bytes from channel+0x298+index*8

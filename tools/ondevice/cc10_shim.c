@@ -261,9 +261,9 @@ static void radio_stability(void) {
     patch_main(0x5c1ebc, "bluetooth-1", bt1_old, bt_new, 4);
     patch_main(0x5c3c60, "bluetooth-2", bt2_old, bt_new, 4);
     patch_main(0x5c3c88, "bluetooth-3", bt2_old, bt_new, 4);
-    patch_main(0x7de478, "rat-1", rat_old, rat_new, 4);
-    patch_main(0x7e261c, "rat-2", rat_old, rat_new, 4);
-    patch_main(0x26750c, "watchdog", wd_old, wd_new, 4);
+//     patch_main(0x7de478, "rat-1", rat_old, rat_new, 4);
+//     patch_main(0x7e261c, "rat-2", rat_old, rat_new, 4);
+//     patch_main(0x26750c, "watchdog", wd_old, wd_new, 4);
 }
 #endif
 

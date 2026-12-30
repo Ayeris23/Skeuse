@@ -116,42 +116,55 @@ static void h6log(const char *fmt,...){(void)fmt;}
 static void nh_dump_tree(Obj *m,const char *kind,const char *p,unsigned depth,unsigned *budget,int hex){(void)m;(void)kind;(void)p;(void)depth;(void)budget;(void)hex;}
 #define NH_ARM "/mock/trace"
 static int access(const char *path,int mode){(void)path;(void)mode;return 0;}
+#include "../src/native_hdr_gain_values.h"
+static bool reject_gain_write,reject_gain_verify;
+static bool nb_gain_write(Obj *dict,HdrGains g) {assert(dict&&g.agc==512&&g.sensor==256&&g.isp==291);return !reject_gain_write;}
+static bool nb_gain_verify(Obj *sample,HdrGains g) {assert(sample&&g.agc==512&&g.sensor==256&&g.isp==291);return !reject_gain_verify;}
 #include "../src/native_still_isolate.h"
 int main(void) {
     H6Stream st={.native_bracket={.serial=1,.step=1,.targets={64,256,64,32}},.active_fmt_desc=&cached,.frame_count=99,.still_count=2};
     H6BufferSlot slot={&source,1};CMSampleTimingInfo t={{1,1000}};Obj metadata={.kind=DICT,.refs=1};
-    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,NULL,0,0,0.0)==0);
+    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,NULL,0,0,0.0,(HdrGains){0})==0);
     assert(queued&&queued->image!=&source&&queued->desc!=&cached&&queued->image->refs==1&&queued->desc->refs==1);
     assert(queued->image->sid==queued->desc->sid&&matchcalls==2&&copies==1&&attachcalls==1&&publishes==1);
     assert(live==3&&st.nh_last_still_frame==99);p_CFRelease(queued);queued=NULL;assert(!live);
     for(fail=FAIL_ATTRS;fail<=FAIL_QUEUE;fail++){
         dictcalls=0;
-        assert(nb_deliver_isolated(&st,&slot,&t,&metadata,NULL,0,0,0.0)!=0);
+        assert(nb_deliver_isolated(&st,&slot,&t,&metadata,NULL,0,0,0.0,(HdrGains){0})!=0);
         assert(!queued&&!live&&publishes==1);
     }
     fail=0;dictcalls=0;p_CMVideoFormatDescriptionMatchesImageBuffer=NULL;
-    assert(nb_deliver_isolated(&st,&slot,&t,NULL,NULL,0,0,0.0)==0&&queued&&publishes==2);
+    assert(nb_deliver_isolated(&st,&slot,&t,NULL,NULL,0,0,0.0,(HdrGains){0})==0&&queued&&publishes==2);
     p_CFRelease(queued);queued=NULL;assert(!live);
     st.native_bracket.measured=1;
     H6Session ses={.ring_active=true,.ring_hdr=true,.ring_last_fw=123,.id=1};
-    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,25000,200.5)==0);
+    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,25000,200.5,(HdrGains){512,256,291})==0);
     assert(verified==1&&publishes==3&&queued&&role_writes==1&&role_verifies==1);p_CFRelease(queued);queued=NULL;assert(!live);
     reject_measured=true;
-    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,25000,200.5)!=0);
+    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,25000,200.5,(HdrGains){512,256,291})!=0);
     assert(!live&&!queued&&publishes==3&&verified==1);
     reject_measured=false;
-    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,122,25000,200.5)!=0);
-    assert(nb_deliver_isolated(&st,&slot,&t,NULL,&ses,123,25000,200.5)!=0);
-    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,0,200.5)!=0);
+    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,122,25000,200.5,(HdrGains){512,256,291})!=0);
+    assert(nb_deliver_isolated(&st,&slot,&t,NULL,&ses,123,25000,200.5,(HdrGains){512,256,291})!=0);
+    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,0,200.5,(HdrGains){512,256,291})!=0);
     ses.ring_fault=true;
-    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,25000,200.5)!=0);
+    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,25000,200.5,(HdrGains){512,256,291})!=0);
     assert(!live&&!queued&&publishes==3&&verified==1);
     ses.ring_fault=false;
     reject_role_write=true;
-    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,25000,200.5)!=0);
+    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,25000,200.5,(HdrGains){512,256,291})!=0);
     assert(!live&&!queued&&publishes==3&&verified==1);
     reject_role_write=false;reject_role_verify=true;
-    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,25000,200.5)!=0);
+    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,25000,200.5,(HdrGains){512,256,291})!=0);
     assert(!live&&!queued&&publishes==3&&verified==2);
+    reject_role_verify=false;reject_gain_write=true;
+    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,25000,200.5,(HdrGains){512,256,291})!=0);
+    assert(!live&&!queued&&publishes==3);
+    reject_gain_write=false;reject_gain_verify=true;
+    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,25000,200.5,(HdrGains){512,256,291})!=0);
+    assert(!live&&!queued&&publishes==3);
+    reject_gain_verify=false;
+    assert(nb_deliver_isolated(&st,&slot,&t,&metadata,&ses,123,25000,200.5,(HdrGains){512,0,291})!=0);
+    assert(!live&&!queued&&publishes==3);
     puts("Native still isolation: independent image/description, metadata, queue ownership, optional matcher and all failure cleanup PASS");
 }

@@ -186,7 +186,7 @@ static void meta_ring_return_locked(H6Session *s,uint32_t origin,bool cookie_ver
     if(mn==0 && in==1) {
         ++s->ring_missing;
         if(s->ring_missing<=8 || s->ring_missing%120==0)meta_ring_report(s,"missing-image-metadata");
-        frame_done_locked(images[0],0,entry,locked,0,0,0.0);return;
+        frame_done_locked(images[0],0,entry,locked,0,0,0.0,(HdrGains){0});return;
     }
     if(mn!=1 || in!=1) {
         /* Stock FrameDone returns registered IDs even when there is no
@@ -254,7 +254,7 @@ static void meta_ring_return_locked(H6Session *s,uint32_t origin,bool cookie_ver
         if(!cookie_verified){meta_ring_fault(s,"invalid-payload-or-nonmonotonic-sequence");goto reject;}
         r->pending=false;++s->ring_returned;
         if(!meta_ring_submit_free(st)){pthread_mutex_unlock(&st->lock);return;}
-        frame_done_locked(peer,0,entry,locked,0,0,0.0);return;
+        frame_done_locked(peer,0,entry,locked,0,0,0.0,(HdrGains){0});return;
     }
     if(s->ring_last_fw && ae.frame-s->ring_last_fw>1u) {
         unsigned skipped=ae.frame-s->ring_last_fw-1u;
@@ -270,7 +270,8 @@ static void meta_ring_return_locked(H6Session *s,uint32_t origin,bool cookie_ver
     /* Refill before any preview copying, focus commands, queue propagation
      * or still processing. No payload pointer is retained. */
     if(!meta_ring_submit_free(st)){pthread_mutex_unlock(&st->lock);return;}
-    frame_done_locked(peer,0,entry,locked,iso_valid?ae.frame:0,iso_valid?ae.exposure_us:0,iso_valid?iso.iso:0.0);return;
+    frame_done_locked(peer,0,entry,locked,iso_valid?ae.frame:0,iso_valid?ae.exposure_us:0,iso_valid?iso.iso:0.0,
+        iso_valid?hdr_gains_from_ae(ae.gain_a,ae.gain_b,ae.gain_c):(HdrGains){0});return;
 reject:
     pthread_mutex_unlock(&st->lock);
 }

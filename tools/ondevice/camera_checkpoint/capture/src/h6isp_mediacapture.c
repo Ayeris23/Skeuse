@@ -415,6 +415,9 @@ static CFStringRef *p_kFigCaptureStreamMetadata_AFStatus;
 static CFStringRef *p_kFigCaptureStreamMetadata_CurrentFocusPosition;
 static CFStringRef *p_kFigCaptureStreamMetadata_FullyExposed;
 static CFStringRef *p_kFigCaptureStreamMetadata_ExposureTime;
+static CFStringRef *p_kFigCaptureStreamMetadata_AGC;
+static CFStringRef *p_kFigCaptureStreamMetadata_sensorDGain;
+static CFStringRef *p_kFigCaptureStreamMetadata_ispDGain;
 static CFStringRef *p_kFigCaptureStreamMetadata_PreBracketingFrame;
 static CFStringRef *p_kFigCaptureStreamMetadata_BracketedCaptureSequenceNumber;
 static CFStringRef *p_kFigCaptureStreamMetadata_ISOSpeedRating;
@@ -655,6 +658,9 @@ static int resolve_all_symbols(void) {
     OPT_SYM(hMT, kFigCaptureStreamMetadata_CurrentFocusPosition);
     OPT_SYM(hMT, kFigCaptureStreamMetadata_FullyExposed);
     OPT_SYM(hMT, kFigCaptureStreamMetadata_ExposureTime);
+    OPT_SYM(hMT, kFigCaptureStreamMetadata_AGC);
+    OPT_SYM(hMT, kFigCaptureStreamMetadata_sensorDGain);
+    OPT_SYM(hMT, kFigCaptureStreamMetadata_ispDGain);
     OPT_SYM(hMT, kFigCaptureStreamMetadata_PreBracketingFrame);
     OPT_SYM(hMT, kFigCaptureStreamMetadata_BracketedCaptureSequenceNumber);
     h6log("[native-hdr-roles-v1] symbols pre=%u sequence=%u\n",
@@ -1056,7 +1062,8 @@ static kern_return_t isp_send_cmd(io_connect_t conn, const void *cmd, size_t len
 static void on_frame_done(void *refcon, kern_return_t result, void **args, uint32_t numArgs);
 static uint64_t trial_now_ns(void);
 /* Caller owns stream lock; worker consumes it, including on every early return. */
-static void frame_done_locked(H6CallbackTicket *ticket,kern_return_t result,uint64_t entry_ns,uint64_t locked_ns,uint32_t metadata_frame,uint32_t metadata_exposure_us,double metadata_iso);
+#include "native_hdr_gain_values.h"
+static void frame_done_locked(H6CallbackTicket *ticket,kern_return_t result,uint64_t entry_ns,uint64_t locked_ns,uint32_t metadata_frame,uint32_t metadata_exposure_us,double metadata_iso,HdrGains metadata_gains);
 static int isp_open_only_locked(H6Device *dev);
 
 static unsigned switch_ms(uint64_t from) {
@@ -1950,6 +1957,7 @@ static uint64_t trial_now_ns(void) {
 #include "hdr_camera_impl.h"
 #include "native_bracket_impl.h"
 #include "native_hdr_roles.h"
+#include "native_hdr_gains.h"
 #include "native_still_isolate.h"
 
 static void trial_add_us(uint64_t ns, uint64_t *sum, uint64_t *max) {
@@ -2018,13 +2026,13 @@ static void on_frame_done(void *refcon, kern_return_t result, void **args, uint3
         meta_ring_return_locked(session,st->slots[ticket->index].sid,false,result,args,numArgs,entry_ns,locked_ns);
         return;
     }
-    frame_done_locked(ticket,result,entry_ns,locked_ns,0,0,0.0);
+    frame_done_locked(ticket,result,entry_ns,locked_ns,0,0,0.0,(HdrGains){0});
 }
 
 /* Both ordinary and verified batched image completions enter the same
  * ownership, preview-copy, pacing, enqueue and recycling pipeline with
  * the stream lock already held. No synthetic async notification. */
-static void frame_done_locked(H6CallbackTicket *ticket,kern_return_t result,uint64_t entry_ns,uint64_t locked_ns,uint32_t metadata_frame,uint32_t metadata_exposure_us,double metadata_iso) {
+static void frame_done_locked(H6CallbackTicket *ticket,kern_return_t result,uint64_t entry_ns,uint64_t locked_ns,uint32_t metadata_frame,uint32_t metadata_exposure_us,double metadata_iso,HdrGains metadata_gains) {
     H6Session *session=ticket->session;
     H6Stream *st=session->stream;
     H6Device *dev=st->dev;
@@ -2354,7 +2362,7 @@ static void frame_done_locked(H6CallbackTicket *ticket,kern_return_t result,uint
              * published) metadata dictionary with the bracket still. */
             CFMutableDictionaryRef bracket_meta=measured?build_frame_metadata(st):meta;
             OSStatus rc=nb_deliver_isolated(st,slot,&timing,bracket_meta,session,
-                metadata_frame,metadata_exposure_us,metadata_iso);
+                metadata_frame,metadata_exposure_us,metadata_iso,metadata_gains);
             if(measured && bracket_meta)p_CFRelease(bracket_meta);
             if(!rc){++st->still_count;if(measured)++session->ring_hdr_stills;}
             nb_published(st,(int)rc);
@@ -3546,6 +3554,11 @@ static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
         }
         if(bracket_request==1 && measured_hdr && !nb_role_symbols()) {
             h6log("[native-hdr-roles-v1] request-rejected native-role-symbols-unavailable\n");
+            pthread_mutex_unlock(&st->lock);
+            return kFigBaseObjectError_InvalidParameter;
+        }
+        if(bracket_request==1 && measured_hdr && !nb_gain_symbols()) {
+            h6log("[native-hdr-gains-v1] request-rejected native-gain-symbols-unavailable\n");
             pthread_mutex_unlock(&st->lock);
             return kFigBaseObjectError_InvalidParameter;
         }

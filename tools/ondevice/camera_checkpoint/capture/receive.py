@@ -50,7 +50,19 @@ test ! -e "$target.metacontinuous16.new" && test ! -e "$root/deployed.metacontin
 '''
 INSTALLED=r.MANAGED+r.NO_REQUESTS+PRIOR+r'''
 test -s "$trial/installed" && test -s "$trial/previous.plugin" && test -s "$trial/trial.plugin" || { echo 'Receive trial backup missing; refusing' >&2; exit 4; }
-cmp -s "$trial/previous.plugin" "$prior/trial.plugin" && cmp -s "$target" "$trial/trial.plugin" && grep -a -F -q '[metadata-continuous-v1.6]' "$target" || { echo 'Unexpected active or prior plugin; refusing' >&2; exit 4; }
+cmp -s "$trial/previous.plugin" "$prior/trial.plugin" && grep -a -F -q '[metadata-continuous-v1.6]' "$target" || { echo 'Unexpected prior plugin; refusing' >&2; exit 4; }
+if cmp -s "$target" "$trial/trial.plugin"; then
+    :
+else
+    nativehdr=/Library/SkeuSEHDRNative-v1
+    test -s "$nativehdr/installed" && test -f "$nativehdr/enabled" &&
+        cmp -s "$nativehdr/previous.plugin" "$trial/trial.plugin" &&
+        cmp -s "$nativehdr/trial.plugin" "$target" &&
+        cmp -s "$nativehdr/media.plist" /System/Library/LaunchDaemons/com.apple.mediaserverd.plist &&
+        cmp -s "$nativehdr/expected.dylib" "$nativehdr/libSkeuSEHDRCompat.dylib" &&
+        grep -a -F -q '[native-hdr-gains-v1]' "$target" ||
+        { echo 'Unexpected active plugin or incomplete native HDR install; refusing' >&2; exit 4; }
+fi
 '''
 def install_script(old,new):
     s,payload=a.install_script(old,new)
@@ -90,7 +102,7 @@ ls -l "$trial" 2>/dev/null || true
 '''
 FETCH=STATUS+r'''
 if [ -f "$logs/skeuse_h6isp.log" ]; then
-    grep -E '\[metadata-continuous-v1(\.[123456])?\]|\[metadata-hdr-v1\]|\[native-hdr-roles-v1\]|\[metadata-warm-switch-v1\]|\[mode-switch-drain-v4\]|\[mode-switch-warm-v2\]|\[mode-switch-v1\] first-published|\[preview-format-v1\]|\[h6isp\] FAIL: CMSampleBufferCreateForImageBuffer|\[metadata-receive-v2\.6\]|\[metadata-pool-v1\]|\[ae-compare-v1\]|\[mode-switch-v1\] stop-boundary|\[camtrial\] ch=|\[camtrial\] output pool|\[native-bracket-v1\]|\[nativehdr-v2\] still' "$logs/skeuse_h6isp.log" | tail -n 2500 || true
+    grep -E '\[metadata-continuous-v1(\.[123456])?\]|\[metadata-hdr-v1\]|\[native-hdr-roles-v1\]|\[native-hdr-gains-v1\]|\[metadata-warm-switch-v1\]|\[mode-switch-drain-v4\]|\[mode-switch-warm-v2\]|\[mode-switch-v1\] first-published|\[preview-format-v1\]|\[h6isp\] FAIL: CMSampleBufferCreateForImageBuffer|\[metadata-receive-v2\.6\]|\[metadata-pool-v1\]|\[ae-compare-v1\]|\[mode-switch-v1\] stop-boundary|\[camtrial\] ch=|\[camtrial\] output pool|\[native-bracket-v1\]|\[nativehdr-v2\] still' "$logs/skeuse_h6isp.log" | tail -n 2500 || true
 fi
 if [ -f "$logs/skeuse_nativehdr.log" ]; then
     echo "=== Native HDR log (recent) ==="
@@ -135,6 +147,8 @@ def main():
         f=HERE/"out/H6ISP.mediacapture"
         if not f.is_file():raise ValueError("Run ./build.sh on Mac first")
         new=f.read_bytes()
+        if b"[native-hdr-gains-v1]" in new:
+            raise ValueError("Use hdr_native.py install to deploy the consolidated HDR upgrade")
         common=r.MARKERS+(r.NEW_MARKER,b"[mode-switch-v1]",b"[mode-switch-warm-v2]",b"[mode-switch-drain-v4]",b"[unpaced-switch-v1]",b"[ae-compare-v1]",u.MARKER,prior_pool.MARKER)
         if new[:4]!=b"\xce\xfa\xed\xfe" or not all(m in new for m in common+(MARKER,b"[native-hdr-roles-v1]")):
             raise ValueError("Wrong metadata receive build")

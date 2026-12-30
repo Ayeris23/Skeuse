@@ -939,6 +939,16 @@ MTLCDEOF
     chmod 644 "$ROOTFS/System/Library/LaunchDaemons/com.skeuse.mtlcd.plist"
 fi
 
+# Native H.264 hardware decoder: SE iOS 6 only. Unlike the older software
+# decoder, this pair also needs the native ARM64 runtime and launchd service.
+# Keep it separate from deploy/se_hardware (also consumed by iOS 7).
+if [ -d "$REPO/tools/ondevice/out/h264hw" ]; then
+    echo "[5c3] Staging native H.264 decoder and service..."
+    "$REPO/tools/stage_h264hw_decoder.sh" "$ROOTFS"
+else
+    echo "[5c3] H.264 hardware bridge not built; retaining existing decoder (tools/build_h264hw_decoder.sh)."
+fi
+
 # 6. Write /etc/fstab for target partitions
 echo "[6/6] Writing /etc/fstab ($ROOT_DEV -> /, $DATA_DEV -> /private/var)..."
 cat > "$ROOTFS/etc/fstab" <<EOF
@@ -953,6 +963,8 @@ if [ "$(id -u)" -eq 0 ]; then
     echo "[+] Fixing ownership (root:wheel; private/var/mobile 501:501; private/var/wireless 25:25)..."
     chown -R 0:0 "$ROOTFS"
     [ -d "$ROOTFS/private/var/mobile" ] && chown -R 501:501 "$ROOTFS/private/var/mobile"
+    # Native H.264 service runs as mobile; the rootfs-scope socket directory persists across boots.
+    [ -d "$ROOTFS/Library/SkeuSEVideo/run" ] && chown -R 501:501 "$ROOTFS/Library/SkeuSEVideo/run"
     [ -d "$ROOTFS/private/var/wireless" ] && chown -R 25:25 "$ROOTFS/private/var/wireless"
     # securityd runs as _securityd (64) and must be able to create its keychain DB (round 6).
     [ -d "$ROOTFS/private/var/Keychains" ] && chown -R 64:0 "$ROOTFS/private/var/Keychains"   # after chown -R 0:0 above (TrustStore included)
